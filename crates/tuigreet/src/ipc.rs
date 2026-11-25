@@ -85,24 +85,27 @@ impl Ipc {
         greeter.stream.as_ref().map(Arc::clone)
       };
 
-      let response = if let Some(stream) = stream {
+      let response = if let Some(stream) = &stream {
         let mut stream_guard = stream.write().await;
         request.write_to(&mut *stream_guard).await?;
-        let response = Response::read_from(&mut *stream_guard).await?;
-        drop(stream_guard);
-
-        greeter.write().await.working = false;
-
-        response
+        Response::read_from(&mut *stream_guard).await?
       } else {
-        // Mock mode is on, emulate a plausible response
-        greeter.write().await.working = false;
         mock_response(&request)
       };
 
+      let mut greeter = greeter.write().await;
+      if !match (stream.as_ref(), greeter.stream.as_ref()) {
+        (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+        (None, None) => true,
+        _ => false,
+      } {
+        return Ok(());
+      }
+      greeter.working = false;
       self
-        .parse_response(&mut *greeter.write().await, &request, response)
+        .parse_response(&mut greeter, &request, response)
         .await?;
+      drop(greeter);
     }
 
     Ok(())
