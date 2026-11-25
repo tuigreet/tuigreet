@@ -47,6 +47,7 @@ use crate::{
     get_sessions,
   },
   power::PowerOption,
+  session_options::SessionOptions,
   ui::{
     background::{self, Background},
     bg_animation::{self, Animation, AnimationSpec},
@@ -99,17 +100,18 @@ pub struct Greeter {
   pub buffer: String,
 
   // Define the selected session and how to resolve it.
-  pub session_source:   SessionSource,
+  pub session_source:         SessionSource,
   // List of session files found on disk.
-  pub session_paths:    Vec<(PathBuf, SessionType)>,
+  pub session_paths:          Vec<(PathBuf, SessionType)>,
   // Menu for session selection.
-  pub sessions:         Menu<Session>,
+  pub sessions:               Menu<Session>,
+  pub(crate) session_options: SessionOptions,
   // Wrapper command to prepend to non-X11 sessions.
-  pub session_wrapper:  Option<String>,
+  pub session_wrapper:        Option<String>,
   // Wrapper command to prepend to X11 sessions.
-  pub xsession_wrapper: Option<String>,
+  pub xsession_wrapper:       Option<String>,
   // Default session regex
-  pub default_session:  Option<String>,
+  pub default_session:        Option<String>,
 
   // Whether user menu is enabled.
   pub user_menu:    bool,
@@ -199,6 +201,7 @@ impl Default for Greeter {
       session_source:        SessionSource::default(),
       session_paths:         Vec::new(),
       sessions:              Menu::default(),
+      session_options:       SessionOptions::default(),
       session_wrapper:       None,
       xsession_wrapper:      None,
       default_session:       None,
@@ -404,6 +407,7 @@ impl Greeter {
 
     self.working = false;
     self.done = false;
+    self.session_options.reset();
 
     self.scrub(false, soft);
   }

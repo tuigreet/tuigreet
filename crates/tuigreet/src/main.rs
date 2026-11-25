@@ -9,17 +9,18 @@ mod info;
 mod ipc;
 mod keyboard;
 mod power;
+mod session_options;
 mod ui;
 #[cfg(not(test))] mod watcher;
 
 #[cfg(test)] mod integration;
 
-#[cfg(not(test))] use std::mem;
 use std::{
   env,
   error::Error,
   fmt::Display,
   io::{self, Write},
+  mem,
   panic,
   process::ExitCode,
   sync::Arc,
@@ -43,6 +44,7 @@ use power::PowerPostAction;
 use tokio::{
   sync::{RwLock, mpsc},
   task,
+  time::sleep_until,
 };
 #[cfg(not(test))]
 use tracing_appender::{non_blocking, non_blocking::WorkerGuard};
@@ -71,13 +73,22 @@ async fn run_main() -> ExitCode {
     };
     return ExitCode::SUCCESS;
   }
-  let cli = Cli::parse();
+  let mut cli = Cli::parse();
   let Some(immediate_action) = startup_value(run_immediate_action(&cli)) else {
     return ExitCode::FAILURE;
   };
   if immediate_action {
     return ExitCode::SUCCESS;
   }
+
+  let Some(session_options) =
+    startup_value(session_options::SessionOptions::parse(
+      cli.session_option_program.take(),
+      mem::take(&mut cli.session_options),
+    ))
+  else {
+    return ExitCode::FAILURE;
+  };
 
   let Some(loaded) = startup_value(load_config(&cli)) else {
     return ExitCode::FAILURE;
@@ -99,8 +110,9 @@ async fn run_main() -> ExitCode {
 
   let backend = CrosstermBackend::new(io::stdout());
   let events = Events::new();
-  let greeter =
+  let mut greeter =
     Greeter::new(events.sender(), loaded.config, cli.mock_mode).await;
+  greeter.session_options = session_options;
   for warning in loaded.warnings {
     tracing::warn!("Config warning: {warning}");
   }
@@ -349,9 +361,20 @@ where
       return Err(status.into());
     }
 
-    if handle_event(events.next().await, &greeter, &ipc, events, &mut terminal)
-      .await?
-    {
+    let deadline = greeter.read().await.session_options.deadline();
+    let event = if let Some(deadline) = deadline {
+      tokio::select! {
+        biased;
+        () = sleep_until(deadline) => {
+          Ipc::cancel_session_options(&mut *greeter.write().await).await;
+          Some(Event::Render)
+        },
+        event = events.next() => event,
+      }
+    } else {
+      events.next().await
+    };
+    if handle_event(event, &greeter, &ipc, events, &mut terminal).await? {
       // Same rationale as the exit-status branch above.
       #[cfg(not(test))]
       mem::forget(terminal);
@@ -373,18 +396,29 @@ where
 {
   match event {
     Some(Event::Render) => {
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
-    Some(Event::Key(key)) => {
+    Some(Event::InputBoundary { frame, ready }) => {
+      let mut greeter = greeter.write().await;
+      if greeter.session_options.arm(frame, ready) && ready.is_none() {
+        Ipc::cancel_session_options(&mut greeter).await;
+      }
+    },
+    Some(Event::Key(key, received)) => {
       if greeter.write().await.wake_from_idle() {
-        ui::draw(Arc::clone(greeter), terminal).await?;
+        draw(Arc::clone(greeter), terminal, events).await?;
       } else {
-        keyboard::handle(Arc::clone(greeter), key, ipc.clone()).await?;
+        keyboard::handle_at(Arc::clone(greeter), key, ipc.clone(), received)
+          .await?;
       }
     },
     Some(Event::Idle) => {
-      greeter.write().await.enter_idle();
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      {
+        let mut greeter = greeter.write().await;
+        Ipc::cancel_session_options(&mut greeter).await;
+        greeter.enter_idle();
+      }
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
     Some(Event::Exit(status)) => {
       crate::exit(&mut *greeter.write().await, status).await;
@@ -405,12 +439,27 @@ where
     Some(Event::Refresh) => {
       let timeout = greeter.read().await.idle_timeout();
       events.set_idle_timeout(timeout);
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
     Some(Event::SetFrameRate(fps)) => events.set_frame_rate(fps),
     unexpected => return Err(event_stream_error(unexpected)),
   }
   Ok(false)
+}
+
+async fn draw<B>(
+  greeter: Arc<RwLock<Greeter>>,
+  terminal: &mut Terminal<B>,
+  events: &Events,
+) -> Result<(), Box<dyn Error>>
+where
+  B: Backend,
+  B::Error: 'static,
+{
+  if let Some(frame) = ui::draw(greeter, terminal).await? {
+    events.discard_input_before(frame);
+  }
+  Ok(())
 }
 
 fn event_stream_error(event: Option<Event>) -> Box<dyn Error> {

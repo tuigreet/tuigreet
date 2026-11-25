@@ -3,6 +3,9 @@ title_power = Power options
 title_session = Change session
 title_users = Select a user
 title_background = Background animation
+title_session_options = Session options (Enter to start, Esc to cancel)
+session_options_default = Continue with the selected session
+session_options_resize = Enlarge terminal to confirm
 
 action_reset = Reset
 action_session = Choose session
