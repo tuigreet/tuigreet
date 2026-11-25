@@ -17,7 +17,7 @@ use tokio::{
     mpsc::{Sender, UnboundedReceiver},
   },
   task::{JoinError, JoinHandle, spawn},
-  time::timeout,
+  time::{Instant, timeout},
 };
 use tui::buffer::Buffer;
 use tuigreet_config::{Config, cli::Cli};
@@ -226,7 +226,7 @@ impl IntegrationRunner {
   ) -> io::Result<()> {
     let sender = self.0.read().await.sender.clone();
     sender
-      .send(Event::Key(KeyEvent::new(key, modifiers)))
+      .send(Event::Key(KeyEvent::new(key, modifiers), Instant::now()))
       .await
       .map_err(io::Error::other)
   }

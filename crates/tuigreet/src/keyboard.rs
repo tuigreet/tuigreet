@@ -1,8 +1,8 @@
 use std::{error::Error, io, sync::Arc};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use greetd_ipc::Request;
-use tokio::sync::RwLock;
+use tokio::{sync::RwLock, time::Instant};
 use tuigreet_config::BindingAction;
 use tuigreet_types::Mode;
 
@@ -31,14 +31,43 @@ use crate::{
 /// # Errors
 /// Returns an error if cursor arithmetic overflows or the cursor is outside its
 /// input buffer.
+#[cfg(test)]
 pub async fn handle(
   greeter: Arc<RwLock<Greeter>>,
   input: KeyEvent,
   ipc: Ipc,
 ) -> Result<(), Box<dyn Error>> {
+  handle_at(greeter, input, ipc, Instant::now()).await
+}
+
+pub async fn handle_at(
+  greeter: Arc<RwLock<Greeter>>,
+  input: KeyEvent,
+  ipc: Ipc,
+  received: Instant,
+) -> Result<(), Box<dyn Error>> {
   let mut greeter = greeter.write().await;
 
   if greeter.working {
+    return Ok(());
+  }
+
+  if greeter.session_options.deadline().is_some() {
+    if input.kind == KeyEventKind::Press
+      && input.modifiers.is_empty()
+      && (input.code == KeyCode::Esc
+        || greeter.session_options.accepts(received))
+    {
+      match input.code {
+        KeyCode::Up => greeter.session_options.move_selection(false),
+        KeyCode::Down => greeter.session_options.move_selection(true),
+        KeyCode::Enter if greeter.session_options.can_confirm() => {
+          ipc.confirm_session_options(&mut greeter).await;
+        },
+        KeyCode::Esc => Ipc::cancel_session_options(&mut greeter).await,
+        _ => {},
+      }
+    }
     return Ok(());
   }
 
