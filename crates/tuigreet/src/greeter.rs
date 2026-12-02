@@ -2,7 +2,7 @@ use std::{
   convert::TryInto,
   env,
   io::{self, Write},
-  path::PathBuf,
+  path::{Path, PathBuf},
   process,
   sync::Arc,
 };
@@ -328,27 +328,45 @@ impl Greeter {
     }
   }
 
+  fn select_session_by_path(&mut self, session_path: &Path) {
+    if let Some(index) = self
+      .sessions
+      .options
+      .iter()
+      .position(|Session { path, .. }| path.as_deref() == Some(session_path))
+    {
+      self.sessions.selected = index;
+      self.session_source = SessionSource::Session(index);
+    }
+  }
+
   fn restore_remembered_user(&mut self) {
+    self.restore_remembered_user_with(
+      get_last_user_username(),
+      get_last_user_name(),
+      get_last_user_session,
+    );
+  }
+
+  fn restore_remembered_user_with(
+    &mut self,
+    username: Option<String>,
+    display_name: Option<String>,
+    load_user_session: impl FnOnce(&str) -> io::Result<PathBuf>,
+  ) {
     if !self.remember {
       return;
     }
-    let Some(username) = get_last_user_username() else {
+    let Some(username) = username else {
       return;
     };
-    self.username = MaskedString::from(username, get_last_user_name());
+    self.username = MaskedString::from(username, display_name);
     if !self.remember_user_session {
       return;
     }
 
-    if let Ok(session_path) = get_last_user_session(self.username.get())
-      && let Some(index) = self
-        .sessions
-        .options
-        .iter()
-        .position(|Session { path, .. }| path.as_deref() == Some(&session_path))
-    {
-      self.sessions.selected = index;
-      self.session_source = SessionSource::Session(index);
+    if let Ok(session_path) = load_user_session(&self.username.value) {
+      self.select_session_by_path(&session_path);
     }
   }
 
@@ -356,15 +374,8 @@ impl Greeter {
     if !self.remember_session {
       return;
     }
-    if let Ok(session_path) = get_last_session_path()
-      && let Some(index) = self
-        .sessions
-        .options
-        .iter()
-        .position(|Session { path, .. }| path.as_deref() == Some(&session_path))
-    {
-      self.sessions.selected = index;
-      self.session_source = SessionSource::Session(index);
+    if let Ok(session_path) = get_last_session_path() {
+      self.select_session_by_path(&session_path);
     }
   }
 
@@ -1110,5 +1121,43 @@ mod test {
       power.action == PowerOption::Hibernate
         && power.command.as_deref() == Some("loginctl hibernate")
     }));
+  }
+
+  #[test]
+  fn restore_remembered_user_uses_username_not_display_name() {
+    use crate::ui::sessions::Session;
+
+    let mut greeter = Greeter::default();
+    greeter.remember = true;
+    greeter.remember_user_session = true;
+    greeter.sessions.options = vec![
+      Session {
+        name: "First".into(),
+        path: Some(PathBuf::from("/usr/share/wayland-sessions/first.desktop")),
+        ..Default::default()
+      },
+      Session {
+        name: "Second".into(),
+        path: Some(PathBuf::from("/usr/share/wayland-sessions/second.desktop")),
+        ..Default::default()
+      },
+    ];
+    greeter.session_source = SessionSource::Session(0);
+
+    let mut queried_user = None;
+    greeter.restore_remembered_user_with(
+      Some("alice".to_string()),
+      Some("Alice Smith".to_string()),
+      |user| {
+        queried_user = Some(user.to_string());
+        Ok(PathBuf::from("/usr/share/wayland-sessions/second.desktop"))
+      },
+    );
+
+    assert_eq!(queried_user.as_deref(), Some("alice"));
+    assert_eq!(greeter.username.value, "alice");
+    assert_eq!(greeter.username.get(), "Alice Smith");
+    assert_eq!(greeter.sessions.selected, 1);
+    assert!(matches!(greeter.session_source, SessionSource::Session(1)));
   }
 }
