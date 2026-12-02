@@ -4,6 +4,7 @@ mod output;
 use std::{
   io,
   panic,
+  path::PathBuf,
   sync::{Arc, Mutex},
   time::Duration,
 };
@@ -63,6 +64,25 @@ impl IntegrationRunner {
     builder: Option<fn(&mut Greeter)>,
     size: (u16, u16),
   ) -> io::Result<Self> {
+    Self::new_with_server(
+      move |socket| {
+        spawn(async move {
+          libgreetd_stub::start(&socket, &opts).await;
+        })
+      },
+      builder,
+      size,
+    )
+  }
+
+  pub fn new_with_server<F>(
+    spawn_server: F,
+    builder: Option<fn(&mut Greeter)>,
+    size: (u16, u16),
+  ) -> io::Result<Self>
+  where
+    F: FnOnce(PathBuf) -> JoinHandle<()>,
+  {
     let socket = NamedTempFile::new()?.into_temp_path().to_path_buf();
     let socket_name = socket
       .to_str()
@@ -73,9 +93,7 @@ impl IntegrationRunner {
     let events = Events::new();
     let sender = events.sender();
 
-    let server = spawn(async move {
-      libgreetd_stub::start(&socket, &opts).await;
-    });
+    let server = spawn_server(socket);
 
     let client = spawn(async move {
       let mut greeter =

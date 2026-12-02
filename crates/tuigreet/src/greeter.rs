@@ -173,11 +173,13 @@ pub struct Greeter {
   pub backgrounds:   Menu<Background>,
 
   // The software is waiting for a response from `greetd`.
-  pub working: bool,
+  pub working:       bool,
+  // An interactive auth prompt was received for the current session.
+  pub auth_prompted: bool,
   // We are done working.
-  pub done:    bool,
+  pub done:          bool,
   // Should we exit?
-  pub exit:    Option<AuthStatus>,
+  pub exit:          Option<AuthStatus>,
 }
 
 impl Default for Greeter {
@@ -230,6 +232,7 @@ impl Default for Greeter {
       mock:                  false,
       backgrounds:           Menu::default(),
       working:               false,
+      auth_prompted:         false,
       done:                  false,
       exit:                  None,
     }
@@ -396,7 +399,9 @@ impl Greeter {
     }
 
     self.working = false;
+    self.auth_prompted = false;
     self.done = false;
+    self.cursor_offset = 0;
 
     self.scrub(false, soft);
     self.connect().await;

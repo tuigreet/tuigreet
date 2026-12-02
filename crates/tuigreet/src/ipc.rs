@@ -123,6 +123,7 @@ impl Ipc {
             greeter.mode = Mode::Password;
             greeter.working = false;
             greeter.asking_for_secret = true;
+            greeter.auth_prompted = true;
             greeter.set_prompt(&auth_message);
           },
 
@@ -130,6 +131,7 @@ impl Ipc {
             greeter.mode = Mode::Password;
             greeter.working = false;
             greeter.asking_for_secret = false;
+            greeter.auth_prompted = true;
             greeter.set_prompt(&auth_message);
           },
 
@@ -246,12 +248,19 @@ impl Ipc {
         match error_type {
           ErrorType::AuthError => {
             greeter.message = Some(fl!("failed"));
-            self
-              .send(Request::CreateSession {
-                username: greeter.username.value.clone(),
-              })
-              .await;
-            greeter.reset(true).await;
+            if greeter.auth_prompted && !greeter.done {
+              self
+                .send(Request::CreateSession {
+                  username: greeter.username.value.clone(),
+                })
+                .await;
+              greeter.reset(true).await;
+            } else {
+              // CreateSession failed before any auth prompt (e.g. unknown
+              // user), or StartSession failed after auth: return to the
+              // username prompt rather than re-sending CreateSession in a loop.
+              greeter.reset(false).await;
+            }
           },
 
           ErrorType::Error => {
@@ -365,7 +374,7 @@ fn wrap_session_command<'a>(
 
 #[cfg(test)]
 mod test {
-  use std::path::PathBuf;
+  use std::{error::Error, path::PathBuf};
 
   use super::wrap_session_command;
   use crate::{
@@ -451,5 +460,92 @@ mod test {
     assert_eq!(desktop_names_to_xdg("one;"), "one");
     assert_eq!(desktop_names_to_xdg(""), "");
     assert_eq!(desktop_names_to_xdg(";"), "");
+  }
+
+  #[tokio::test]
+  async fn auth_error_before_prompt_returns_to_username_without_retry()
+  -> Result<(), Box<dyn Error>> {
+    use std::time::Duration;
+
+    use greetd_ipc::{ErrorType, Response};
+    use tokio::time::timeout;
+    use tuigreet_types::Mode;
+
+    use super::Ipc;
+    use crate::ui::common::masked::MaskedString;
+
+    let ipc = Ipc::new();
+    let mut greeter = Greeter::default();
+    greeter.mock = true;
+    greeter.mode = Mode::Username;
+    greeter.working = true;
+    greeter.username = MaskedString::from("nonexistent".to_string(), None);
+
+    ipc
+      .parse_response(&mut greeter, Response::Error {
+        error_type:  ErrorType::AuthError,
+        description: "User unknown".to_string(),
+      })
+      .await?;
+
+    assert_eq!(greeter.mode, Mode::Username);
+    assert!(!greeter.working);
+    assert!(!greeter.auth_prompted);
+    assert_eq!(greeter.username.value, "");
+    assert_eq!(greeter.message, Some(fl!("failed")));
+    assert!(
+      timeout(Duration::from_millis(20), ipc.next()).await.is_err(),
+      "CreateSession must not be retried when initial session creation fails"
+    );
+    Ok(())
+  }
+
+  #[tokio::test]
+  async fn auth_error_after_prompt_retries_create_session()
+  -> Result<(), Box<dyn Error>> {
+    use std::time::Duration;
+
+    use greetd_ipc::{AuthMessageType, ErrorType, Request, Response};
+    use tokio::time::timeout;
+    use tuigreet_types::Mode;
+
+    use super::Ipc;
+    use crate::ui::common::masked::MaskedString;
+
+    let ipc = Ipc::new();
+    let mut greeter = Greeter::default();
+    greeter.mock = true;
+    greeter.mode = Mode::Username;
+    greeter.username = MaskedString::from("apognu".to_string(), None);
+
+    ipc
+      .parse_response(&mut greeter, Response::AuthMessage {
+        auth_message_type: AuthMessageType::Secret,
+        auth_message:      "Password: ".to_string(),
+      })
+      .await?;
+
+    assert_eq!(greeter.mode, Mode::Password);
+    assert!(greeter.auth_prompted);
+
+    ipc
+      .parse_response(&mut greeter, Response::Error {
+        error_type:  ErrorType::AuthError,
+        description: "Bad password".to_string(),
+      })
+      .await?;
+
+    assert_eq!(greeter.mode, Mode::Password);
+    assert!(!greeter.working);
+    assert!(!greeter.auth_prompted);
+    assert_eq!(greeter.username.value, "apognu");
+    assert_eq!(greeter.message, Some(fl!("failed")));
+
+    let queued = timeout(Duration::from_millis(20), ipc.next()).await?;
+    assert!(matches!(
+      queued,
+      Some(Request::CreateSession { username }) if username == "apognu"
+    ));
+    Ok(())
   }
 }
