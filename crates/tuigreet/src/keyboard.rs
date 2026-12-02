@@ -405,6 +405,7 @@ fn delete_key(greeter: &mut Greeter, key: KeyCode) -> io::Result<()> {
 // Creates a `greetd` session for the provided username.
 async fn validate_username(greeter: &mut Greeter, ipc: &Ipc) {
   greeter.working = true;
+  greeter.auth_prompted = false;
   greeter.message = None;
 
   ipc
