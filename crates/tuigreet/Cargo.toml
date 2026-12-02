@@ -5,7 +5,7 @@ version.workspace      = true
 edition.workspace      = true
 license.workspace      = true
 rust-version.workspace = true
-repository             = "https://github.com/notashelf/tuigreet"
+repository.workspace   = true
 
 [lints]
 workspace = true
@@ -51,5 +51,4 @@ uzers              = { workspace = true }
 zeroize            = { workspace = true }
 
 [dev-dependencies]
-greetd-stub = { workspace = true }
-tempfile    = { workspace = true }
+tempfile = { workspace = true }
