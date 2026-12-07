@@ -376,8 +376,7 @@ impl Greeter {
   // keep the username (can happen if a wrong password was entered, we want to
   // give the user another chance, as PAM would).
   fn scrub(&mut self, scrub_message: bool, soft: bool) {
-    self.buffer.zeroize();
-    self.secret_revealed = false;
+    self.clear_auth_input();
     self.prompt.zeroize();
 
     if !soft {
@@ -387,6 +386,12 @@ impl Greeter {
     if scrub_message {
       self.message.zeroize();
     }
+  }
+
+  pub(crate) fn clear_auth_input(&mut self) {
+    self.buffer.zeroize();
+    self.secret_revealed = false;
+    self.cursor_offset = 0;
   }
 
   // Reset the software to its initial state.

@@ -106,7 +106,14 @@ pub async fn run(
 ) -> PowerPostAction {
   tracing::info!("executing power command: {:?}", command);
 
-  greeter.write().await.mode = Mode::Processing;
+  {
+    let mut state = greeter.write().await;
+    state.mode = Mode::Processing;
+    if matches!(option, PowerOption::Suspend | PowerOption::Hibernate) {
+      state.clear_auth_input();
+    }
+    drop(state);
+  }
 
   let message = match command.output().await {
     Ok(result) => {
@@ -170,6 +177,11 @@ mod test {
     state.mode = Mode::Power;
     state.working = true;
     state.buffer = "partial password".to_string();
+    state.mode = Mode::Password;
+    state.asking_for_secret = true;
+    state.toggle_secret_visibility();
+    state.mode = Mode::Power;
+    state.cursor_offset = -2;
     let greeter = Arc::new(RwLock::new(state));
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "printf 'sleep denied' >&2; exit 7"]);
@@ -182,7 +194,9 @@ mod test {
     let state = greeter.read().await;
     assert_eq!(state.mode, Mode::Password);
     assert!(!state.working);
-    assert_eq!(state.buffer, "partial password");
+    assert!(state.buffer.is_empty());
+    assert!(!state.is_secret_revealed());
+    assert_eq!(state.cursor_offset, 0);
     assert!(state.message.as_deref().is_some_and(|message| {
       message.contains('7') && message.contains("sleep denied")
     }));
