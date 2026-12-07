@@ -224,13 +224,16 @@ async fn sleep_actions_resume_authentication() -> io::Result<()> {
       runner.wait_until_buffer_contains("Sleep actions").await?;
       runner.send_key(KeyCode::Enter).await?;
       runner.wait_until_buffer_contains("Password:").await?;
+      for character in "pass".chars() {
+        runner.send_key(KeyCode::Char(character)).await?;
+      }
 
       runner.send_key(KeyCode::F(12)).await?;
       runner.wait_until_buffer_contains("Sleep actions").await?;
       runner.send_key(KeyCode::Down).await?;
       runner.send_key(KeyCode::Enter).await?;
       runner.wait_until_buffer_contains("Password:").await?;
-      runner.send_text("word").await?;
+      runner.send_text("password").await?;
       Ok(())
     }
   });
