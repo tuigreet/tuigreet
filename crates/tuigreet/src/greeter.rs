@@ -12,7 +12,7 @@ use i18n_embed::DesktopLanguageRequester;
 use pure_rust_locales::Locale;
 use tokio::{
   net::UnixStream,
-  sync::{RwLock, RwLockWriteGuard, mpsc::Sender},
+  sync::{RwLock, mpsc::Sender},
 };
 use tracing_appender::non_blocking::WorkerGuard;
 use tui::style::Color;
@@ -445,20 +445,6 @@ impl Greeter {
         process::exit(1);
       },
     }
-  }
-
-  /// Borrow the connected greetd socket for writing.
-  ///
-  /// # Errors
-  /// Returns `NotConnected` when no greetd connection has been established.
-  pub async fn stream(&self) -> io::Result<RwLockWriteGuard<'_, UnixStream>> {
-    let stream = self.stream.as_ref().ok_or_else(|| {
-      io::Error::new(
-        io::ErrorKind::NotConnected,
-        "greetd socket is not connected",
-      )
-    })?;
-    Ok(stream.write().await)
   }
 
   /// Width of the main prompt from the effective configuration.

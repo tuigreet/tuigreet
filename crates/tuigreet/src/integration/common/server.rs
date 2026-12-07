@@ -1,4 +1,4 @@
-use std::{io, path::Path};
+use std::{io, path::Path, sync::Arc};
 
 use greetd_ipc::{
   AuthMessageType,
@@ -7,7 +7,11 @@ use greetd_ipc::{
   Response,
   codec::{Error as CodecError, TokioCodec},
 };
-use tokio::net::UnixListener;
+use tokio::{
+  net::{UnixListener, UnixStream},
+  sync::Mutex,
+  task::JoinSet,
+};
 
 pub struct SessionOptions {
   pub username: String,
@@ -20,25 +24,41 @@ enum State {
   Password { known_user: bool },
   Mfa,
   Authenticated,
+  Rejected,
 }
 
 pub async fn serve(socket: &Path, options: SessionOptions) -> io::Result<()> {
   let listener = UnixListener::bind(socket)?;
+  let state = Arc::new(Mutex::new(State::Idle));
+  let options = Arc::new(options);
+  let mut connections = JoinSet::new();
   loop {
-    let (mut stream, _) = listener.accept().await?;
-    let mut state = State::Idle;
-    loop {
-      let request = match Request::read_from(&mut stream).await {
-        Ok(request) => request,
-        Err(CodecError::Eof | CodecError::Io(_)) => break,
-        Err(error) => return Err(io::Error::other(error.to_string())),
-      };
-      let response = respond(&mut state, request, &options);
-      match response.write_to(&mut stream).await {
-        Ok(()) => {},
-        Err(CodecError::Eof | CodecError::Io(_)) => break,
-        Err(error) => return Err(io::Error::other(error.to_string())),
-      }
+    tokio::select! {
+      accepted = listener.accept() => {
+        let (stream, _) = accepted?;
+        connections.spawn(serve_connection(stream, Arc::clone(&state), Arc::clone(&options)));
+      },
+      Some(result) = connections.join_next() => result.map_err(io::Error::other)??,
+    }
+  }
+}
+
+async fn serve_connection(
+  mut stream: UnixStream,
+  state: Arc<Mutex<State>>,
+  options: Arc<SessionOptions>,
+) -> io::Result<()> {
+  loop {
+    let request = match Request::read_from(&mut stream).await {
+      Ok(request) => request,
+      Err(CodecError::Eof | CodecError::Io(_)) => return Ok(()),
+      Err(error) => return Err(io::Error::other(error.to_string())),
+    };
+    let response = respond(&mut *state.lock().await, request, &options);
+    match response.write_to(&mut stream).await {
+      Ok(()) => {},
+      Err(CodecError::Eof | CodecError::Io(_)) => return Ok(()),
+      Err(error) => return Err(io::Error::other(error.to_string())),
     }
   }
 }
@@ -75,23 +95,29 @@ fn respond(
           Response::Success
         },
         State::Password { .. } | State::Mfa => {
-          *state = State::Idle;
+          *state = State::Rejected;
           Response::Error {
             error_type:  ErrorType::AuthError,
             description: "Authentication rejected".to_string(),
           }
         },
-        _ => protocol_error(state),
+        _ => protocol_error(),
       }
     },
     Request::StartSession { .. } if matches!(state, State::Authenticated) => {
+      *state = State::Idle;
       Response::Success
+    },
+    Request::CancelSession if matches!(state, State::Rejected) => {
+      // The daemon drops its pending session even if the worker has gone.
+      *state = State::Idle;
+      protocol_error()
     },
     Request::CancelSession => {
       *state = State::Idle;
       Response::Success
     },
-    _ => protocol_error(state),
+    _ => protocol_error(),
   }
 }
 
@@ -102,8 +128,7 @@ fn prompt(auth_message_type: AuthMessageType, message: &str) -> Response {
   }
 }
 
-fn protocol_error(state: &mut State) -> Response {
-  *state = State::Idle;
+fn protocol_error() -> Response {
   Response::Error {
     error_type:  ErrorType::Error,
     description: "Unexpected request for the current authentication state"

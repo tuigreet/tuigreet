@@ -283,7 +283,7 @@ async fn start_initial_session(greeter: &mut Greeter, ipc: &Ipc) {
       "creating remembered session for user {}",
       greeter.username.value
     );
-    send_create_session(ipc, greeter.username.value.clone()).await;
+    send_create_session(ipc, greeter).await;
     return;
   }
 
@@ -295,12 +295,16 @@ async fn start_initial_session(greeter: &mut Greeter, ipc: &Ipc) {
     tracing::info!("auto-selecting sole eligible user: {}", user.username);
     greeter.username = MaskedString::from(user.username, user.name);
     greeter.working = true;
-    send_create_session(ipc, greeter.username.value.clone()).await;
+    send_create_session(ipc, greeter).await;
   }
 }
 
-async fn send_create_session(ipc: &Ipc, username: String) {
-  ipc.send(Request::CreateSession { username }).await;
+async fn send_create_session(ipc: &Ipc, greeter: &Greeter) {
+  ipc
+    .send(greeter, Request::CreateSession {
+      username: greeter.username.value.clone(),
+    })
+    .await;
 }
 
 #[cfg(not(test))]
@@ -366,7 +370,7 @@ where
       tokio::select! {
         biased;
         () = sleep_until(deadline) => {
-          Ipc::cancel_session_options(&mut *greeter.write().await).await;
+          Ipc::cancel_session_options(&mut *greeter.write().await).await?;
           Some(Event::Render)
         },
         event = events.next() => event,
@@ -401,7 +405,7 @@ where
     Some(Event::InputBoundary { frame, ready }) => {
       let mut greeter = greeter.write().await;
       if greeter.session_options.arm(frame, ready) && ready.is_none() {
-        Ipc::cancel_session_options(&mut greeter).await;
+        Ipc::cancel_session_options(&mut greeter).await?;
       }
     },
     Some(Event::Key(key, received)) => {
@@ -415,7 +419,7 @@ where
     Some(Event::Idle) => {
       {
         let mut greeter = greeter.write().await;
-        Ipc::cancel_session_options(&mut greeter).await;
+        Ipc::cancel_session_options(&mut greeter).await?;
         greeter.enter_idle();
       }
       draw(Arc::clone(greeter), terminal, events).await?;
@@ -483,7 +487,9 @@ async fn exit(greeter: &mut Greeter, status: AuthStatus) {
 
   match status {
     AuthStatus::Success => {},
-    AuthStatus::Cancel | AuthStatus::Failure => Ipc::cancel(greeter).await,
+    AuthStatus::Cancel | AuthStatus::Failure => {
+      let _ = Ipc::cancel(greeter).await;
+    },
   }
 
   #[cfg(not(test))]

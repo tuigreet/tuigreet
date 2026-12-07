@@ -62,9 +62,9 @@ pub async fn handle_at(
         KeyCode::Up => greeter.session_options.move_selection(false),
         KeyCode::Down => greeter.session_options.move_selection(true),
         KeyCode::Enter if greeter.session_options.can_confirm() => {
-          ipc.confirm_session_options(&mut greeter).await;
+          ipc.confirm_session_options(&mut greeter).await?;
         },
-        KeyCode::Esc => Ipc::cancel_session_options(&mut greeter).await,
+        KeyCode::Esc => Ipc::cancel_session_options(&mut greeter).await?,
         _ => {},
       }
     }
@@ -116,7 +116,7 @@ pub async fn handle_at(
         },
 
         _ => {
-          Ipc::cancel(&greeter).await;
+          Ipc::cancel(&greeter).await?;
           greeter.reset(false).await;
         },
       }
@@ -252,7 +252,7 @@ pub async fn handle_at(
           greeter.message = None;
 
           ipc
-            .send(Request::PostAuthMessageResponse {
+            .send(&greeter, Request::PostAuthMessageResponse {
               response: Some(greeter.buffer.clone()),
             })
             .await;
@@ -437,7 +437,7 @@ async fn validate_username(greeter: &mut Greeter, ipc: &Ipc) {
   greeter.message = None;
 
   ipc
-    .send(Request::CreateSession {
+    .send(greeter, Request::CreateSession {
       username: greeter.username.value.clone(),
     })
     .await;
