@@ -19,7 +19,7 @@ use std::{
   sync::Arc,
 };
 
-use tokio::sync::RwLock;
+use tokio::{sync::RwLock, time::Instant};
 use tui::{
   Frame as CrosstermFrame,
   Terminal,
@@ -41,18 +41,24 @@ pub type Frame<'a> = CrosstermFrame<'a>;
 pub async fn draw<B>(
   greeter: Arc<RwLock<Greeter>>,
   terminal: &mut Terminal<B>,
-) -> Result<(), Box<dyn Error>>
+) -> Result<Option<Instant>, Box<dyn Error>>
 where
   B: Backend,
   B::Error: 'static,
 {
   let mut greeter = greeter.write().await;
   let hide_cursor = should_hide_cursor(&greeter);
+  let confirming = greeter.session_options.deadline().is_some();
+  let mut rendered_options = None;
 
   terminal.draw(|f| {
     let area = f.area();
     if greeter.is_idle() && greeter.idle_action() == IdleAction::Blank {
       f.render_widget(Clear, area);
+      return;
+    }
+    if confirming {
+      rendered_options = greeter.session_options.draw(f, area);
       return;
     }
 
@@ -94,9 +100,13 @@ where
     };
     draw_main_content(&mut greeter, f, main_area, hide_cursor);
   })?;
+  if confirming {
+    io::stdout().flush()?;
+    return Ok(greeter.session_options.record_render(rendered_options));
+  }
   drop(greeter);
   io::stdout().flush()?;
-  Ok(())
+  Ok(None)
 }
 
 fn draw_main_content(
@@ -115,11 +125,19 @@ fn draw_main_content(
     Mode::Processing => {
       Some(self::processing::draw_with_area(greeter, f, area))
     },
-    _ => self::prompt::draw_with_area(greeter, f, area).ok(),
+    _ => {
+      self::prompt::draw_with_area(greeter, f, area)
+        .ok()
+        .flatten()
+    },
   };
 
-  if !hide_cursor && let Some(cursor) = cursor {
-    f.set_cursor_position((cursor.0 - 1, cursor.1 - 1));
+  if !hide_cursor
+    && let Some((x, y)) = cursor
+    && let (Some(x), Some(y)) = (x.checked_sub(1), y.checked_sub(1))
+    && area.contains((x, y).into())
+  {
+    f.set_cursor_position((x, y));
   }
 }
 

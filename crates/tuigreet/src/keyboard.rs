@@ -1,8 +1,8 @@
 use std::{error::Error, io, sync::Arc};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use greetd_ipc::Request;
-use tokio::sync::RwLock;
+use tokio::{sync::RwLock, time::Instant};
 use tuigreet_config::BindingAction;
 use tuigreet_types::Mode;
 
@@ -31,14 +31,43 @@ use crate::{
 /// # Errors
 /// Returns an error if cursor arithmetic overflows or the cursor is outside its
 /// input buffer.
+#[cfg(test)]
 pub async fn handle(
   greeter: Arc<RwLock<Greeter>>,
   input: KeyEvent,
   ipc: Ipc,
 ) -> Result<(), Box<dyn Error>> {
+  handle_at(greeter, input, ipc, Instant::now()).await
+}
+
+pub async fn handle_at(
+  greeter: Arc<RwLock<Greeter>>,
+  input: KeyEvent,
+  ipc: Ipc,
+  received: Instant,
+) -> Result<(), Box<dyn Error>> {
   let mut greeter = greeter.write().await;
 
   if greeter.working {
+    return Ok(());
+  }
+
+  if greeter.session_options.deadline().is_some() {
+    if input.kind == KeyEventKind::Press
+      && input.modifiers.is_empty()
+      && (input.code == KeyCode::Esc
+        || greeter.session_options.accepts(received))
+    {
+      match input.code {
+        KeyCode::Up => greeter.session_options.move_selection(false),
+        KeyCode::Down => greeter.session_options.move_selection(true),
+        KeyCode::Enter if greeter.session_options.can_confirm() => {
+          ipc.confirm_session_options(&mut greeter).await?;
+        },
+        KeyCode::Esc => Ipc::cancel_session_options(&mut greeter).await?,
+        _ => {},
+      }
+    }
     return Ok(());
   }
 
@@ -87,7 +116,7 @@ pub async fn handle(
         },
 
         _ => {
-          Ipc::cancel(&greeter).await;
+          Ipc::cancel(&greeter).await?;
           greeter.reset(false).await;
         },
       }
@@ -223,7 +252,7 @@ pub async fn handle(
           greeter.message = None;
 
           ipc
-            .send(Request::PostAuthMessageResponse {
+            .send(&greeter, Request::PostAuthMessageResponse {
               response: Some(greeter.buffer.clone()),
             })
             .await;
@@ -408,28 +437,26 @@ async fn validate_username(greeter: &mut Greeter, ipc: &Ipc) {
   greeter.message = None;
 
   ipc
-    .send(Request::CreateSession {
+    .send(greeter, Request::CreateSession {
       username: greeter.username.value.clone(),
     })
     .await;
   greeter.buffer = String::new();
 
-  if greeter.remember_user_session {
-    if let Ok(last_session) = get_last_user_session(&greeter.username.value)
-      && let Some(last_session) =
-        Session::from_path(greeter, last_session).cloned()
-    {
-      tracing::info!("remembered user session is {}", last_session.name);
+  if greeter.remember_user_session
+    && let Ok(last_session) = get_last_user_session(&greeter.username.value)
+    && let Some(last_session) =
+      Session::from_path(greeter, last_session).cloned()
+  {
+    tracing::info!("remembered user session is {}", last_session.name);
 
-      greeter.sessions.selected = greeter
-        .sessions
-        .options
-        .iter()
-        .position(|sess| sess.path == last_session.path)
-        .unwrap_or(0);
-      greeter.session_source =
-        SessionSource::Session(greeter.sessions.selected);
-    }
+    greeter.sessions.selected = greeter
+      .sessions
+      .options
+      .iter()
+      .position(|sess| sess.path == last_session.path)
+      .unwrap_or(0);
+    greeter.session_source = SessionSource::Session(greeter.sessions.selected);
   }
 }
 
@@ -447,11 +474,7 @@ mod test {
     Greeter,
     ipc::Ipc,
     power::PowerOption,
-    ui::{
-      common::masked::MaskedString,
-      power::Power,
-      sessions::Session,
-    },
+    ui::{common::masked::MaskedString, power::Power, sessions::Session},
   };
 
   #[tokio::test]

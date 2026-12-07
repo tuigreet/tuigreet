@@ -1,16 +1,26 @@
-use std::{borrow::Cow, error::Error, sync::Arc};
+use std::{
+  borrow::Cow,
+  error::Error,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
 use greetd_ipc::{
   AuthMessageType,
   ErrorType,
   Request,
   Response,
-  codec::TokioCodec,
+  codec::{Error as CodecError, TokioCodec},
 };
-use tokio::sync::{
-  Mutex,
-  RwLock,
-  mpsc::{self, Receiver, Sender},
+use tokio::{
+  net::UnixStream,
+  sync::{
+    Mutex,
+    RwLock,
+    mpsc::{self, Receiver, Sender},
+  },
 };
 use tuigreet_types::{AuthStatus, Mode};
 
@@ -19,6 +29,7 @@ use crate::{
   event::Event,
   info::{write_last_user_session, write_last_username},
   macros::SafeDebug,
+  session_options::Choice,
   ui::sessions::{Session, SessionSource, SessionType},
 };
 
@@ -26,39 +37,47 @@ use crate::{
 #[derive(Clone)]
 pub struct Ipc(Arc<IpcHandle>);
 
+type Connection = Arc<RwLock<UnixStream>>;
+
+struct QueuedRequest {
+  request:    Request,
+  connection: Option<Connection>,
+}
+
 /// Internal IPC channel handle.
 pub struct IpcHandle {
-  tx: RwLock<Sender<Request>>,
-  rx: Mutex<Receiver<Request>>,
+  tx:                   Sender<QueuedRequest>,
+  rx:                   Mutex<Receiver<QueuedRequest>>,
+  auth_input_submitted: AtomicBool,
 }
 
 impl Ipc {
   /// Create a new IPC client.
   pub fn new() -> Self {
-    let (tx, rx) = mpsc::channel::<Request>(10);
+    let (tx, rx) = mpsc::channel(10);
 
     Self(Arc::new(IpcHandle {
-      tx: RwLock::new(tx),
+      tx,
       rx: Mutex::new(rx),
+      auth_input_submitted: AtomicBool::new(false),
     }))
   }
 
   /// Send a request to greetd.
-  pub async fn send(&self, request: Request) {
+  pub async fn send(&self, greeter: &Greeter, request: Request) {
     tracing::info!("sending request to greetd: {}", request.safe_repr());
 
-    if let Err(e) = self.0.tx.read().await.send(request).await {
+    let queued = QueuedRequest {
+      request,
+      connection: greeter.stream.as_ref().map(Arc::clone),
+    };
+    if let Err(e) = self.0.tx.send(queued).await {
       tracing::warn!(
         "failed to send request to greetd IPC channel: {} (request: {})",
         e,
-        e.0.safe_repr()
+        e.0.request.safe_repr()
       );
     }
-  }
-
-  /// Receive next request from the queue.
-  pub async fn next(&self) -> Option<Request> {
-    self.0.rx.lock().await.recv().await
   }
 
   /// Handle IPC communication with greetd daemon.
@@ -68,32 +87,37 @@ impl Ipc {
     &self,
     greeter: Arc<RwLock<Greeter>>,
   ) -> Result<(), Box<dyn Error>> {
-    let request = self.next().await;
+    let queued = self.0.rx.lock().await.recv().await;
 
-    if let Some(request) = request {
-      let stream = {
-        let greeter = greeter.read().await;
-        greeter.stream.as_ref().map(Arc::clone)
-      };
-
-      let response = if let Some(stream) = stream {
-        let mut stream_guard = stream.write().await;
-        request.write_to(&mut *stream_guard).await?;
-        let response = Response::read_from(&mut *stream_guard).await?;
-        drop(stream_guard);
-
-        greeter.write().await.working = false;
-
-        response
+    if let Some(QueuedRequest {
+      request,
+      connection,
+    }) = queued
+    {
+      let state = greeter.read().await;
+      if !same_connection(connection.as_ref(), state.stream.as_ref()) {
+        return Ok(());
+      }
+      let response = if let Some(stream) = &connection {
+        // Lock the socket before releasing state so cancellation cannot
+        // overtake a request that passed the connection check.
+        let mut stream = stream.write().await;
+        drop(state);
+        exchange(&mut stream, &request).await
       } else {
-        // Mock mode is on, emulate a plausible response
-        greeter.write().await.working = false;
-        mock_response(&request)
+        drop(state);
+        Ok(mock_response(&request))
       };
 
+      let mut greeter = greeter.write().await;
+      if !same_connection(connection.as_ref(), greeter.stream.as_ref()) {
+        return Ok(());
+      }
+      greeter.working = false;
       self
-        .parse_response(&mut *greeter.write().await, response)
+        .parse_response(&mut greeter, &request, response?)
         .await?;
+      drop(greeter);
     }
 
     Ok(())
@@ -102,8 +126,19 @@ impl Ipc {
   async fn parse_response(
     &self,
     greeter: &mut Greeter,
+    request: &Request,
     response: Response,
   ) -> Result<(), Box<dyn Error>> {
+    match request {
+      Request::CreateSession { .. } => {
+        self.0.auth_input_submitted.store(false, Ordering::Relaxed);
+      },
+      Request::PostAuthMessageResponse { response: Some(_) } => {
+        self.0.auth_input_submitted.store(true, Ordering::Relaxed);
+      },
+      _ => {},
+    }
+
     // XXX: Do not display actual message from greetd, which may contain entered
     // information, sometimes passwords.
     match response {
@@ -137,7 +172,9 @@ impl Ipc {
             greeter.message = Some(auth_message);
 
             self
-              .send(Request::PostAuthMessageResponse { response: None })
+              .send(greeter, Request::PostAuthMessageResponse {
+                response: None,
+              })
               .await;
           },
 
@@ -155,14 +192,16 @@ impl Ipc {
             }
 
             self
-              .send(Request::PostAuthMessageResponse { response: None })
+              .send(greeter, Request::PostAuthMessageResponse {
+                response: None,
+              })
               .await;
           },
         }
       },
 
       Response::Success => {
-        if greeter.done {
+        if matches!(request, Request::StartSession { .. }) && greeter.done {
           tracing::info!("greetd acknowledged session start, exiting");
 
           if greeter.remember {
@@ -170,6 +209,7 @@ impl Ipc {
 
             write_last_username(&greeter.username);
             if greeter.remember_user_session
+              && !greeter.session_options.launching
               && let SessionSource::Session(index) = greeter.session_source
               && let Some(Session {
                 path: Some(session_path),
@@ -184,77 +224,55 @@ impl Ipc {
           if let Some(ref sender) = greeter.events {
             let _ = sender.send(Event::Exit(AuthStatus::Success)).await;
           }
-        } else {
-          tracing::info!("authentication successful, starting session");
-
-          match greeter.session_source.command(greeter).map(str::to_string) {
-            None => {
-              Self::cancel(greeter).await;
-
-              greeter.message = Some(fl!("command_missing"));
-              greeter.reset(false).await;
-            },
-
-            Some(command) if command.is_empty() => {
-              Self::cancel(greeter).await;
-
-              greeter.message = Some(fl!("command_missing"));
-              greeter.reset(false).await;
-            },
-
-            Some(command) => {
-              greeter.done = true;
-              greeter.mode = Mode::Processing;
-
-              let session = Session::get_selected(greeter);
-              let default =
-                DefaultCommand(&command, greeter.session_source.env());
-              let (command, env) =
-                wrap_session_command(greeter, session, &default);
-
-              #[cfg(not(debug_assertions))]
-              self
-                .send(Request::StartSession {
-                  cmd: vec![command.to_string()],
-                  env,
-                })
-                .await;
-
-              #[cfg(debug_assertions)]
-              {
-                let _ = command;
-
-                self
-                  .send(Request::StartSession {
-                    cmd: vec!["true".to_string()],
-                    env,
-                  })
-                  .await;
-              }
-            },
+        } else if matches!(
+          request,
+          Request::CreateSession { .. }
+            | Request::PostAuthMessageResponse { .. }
+        ) && !greeter.done
+          && greeter.session_options.deadline().is_none()
+        {
+          if greeter.session_options.begin() {
+            greeter.remove_prompt();
+            greeter.mode = Mode::Processing;
+            if let Some(sender) = &greeter.events {
+              let _ = sender.try_send(Event::Render);
+            }
+          } else {
+            self.start_selected_session(greeter).await?;
           }
         }
       },
-
       Response::Error { error_type, .. } => {
         // XXX: Do not display actual message from greetd, which may contain
         // entered information, sometimes passwords.
         tracing::info!("received an error from greetd: {error_type:?}");
 
-        Self::cancel(greeter).await;
-
         match error_type {
           ErrorType::AuthError => {
+            Self::cancel(greeter).await?;
             greeter.message = Some(fl!("failed"));
-            self
-              .send(Request::CreateSession {
-                username: greeter.username.value.clone(),
-              })
-              .await;
-            greeter.reset(true).await;
+
+            let had_user_input =
+              self.0.auth_input_submitted.swap(false, Ordering::Relaxed);
+            let should_retry =
+              matches!(request, Request::PostAuthMessageResponse { .. })
+                && had_user_input;
+
+            if should_retry {
+              greeter.reset_authentication(true);
+              greeter.working = true;
+              self
+                .send(greeter, Request::CreateSession {
+                  username: greeter.username.value.clone(),
+                })
+                .await;
+            } else {
+              greeter.reset_authentication(false);
+            }
           },
 
           ErrorType::Error => {
+            Self::cancel(greeter).await?;
             // XXX: Do not display actual message from greetd, which may contain
             // entered information, sometimes passwords.
             greeter.message =
@@ -268,13 +286,109 @@ impl Ipc {
     Ok(())
   }
 
-  pub async fn cancel(greeter: &Greeter) {
-    tracing::info!("cancelling session");
-
-    if let Ok(mut stream) = greeter.stream().await {
-      let _ = Request::CancelSession.write_to(&mut *stream).await;
+  pub(crate) async fn confirm_session_options(
+    &self,
+    greeter: &mut Greeter,
+  ) -> Result<(), Box<dyn Error>> {
+    match greeter.session_options.confirm() {
+      Some(Choice::Profile(cmd)) => {
+        #[cfg(all(debug_assertions, not(test)))]
+        let cmd = {
+          drop(cmd);
+          vec!["true".to_string()]
+        };
+        self.start_session(greeter, cmd, Vec::new()).await;
+      },
+      Some(Choice::SelectedSession) => {
+        self.start_selected_session(greeter).await?;
+      },
+      None => Self::cancel_session_options(greeter).await?,
     }
+    Ok(())
   }
+
+  pub(crate) async fn cancel_session_options(
+    greeter: &mut Greeter,
+  ) -> Result<(), Box<dyn Error>> {
+    if greeter.session_options.deadline().is_some() {
+      Self::cancel(greeter).await?;
+      greeter.reset(false).await;
+    }
+    Ok(())
+  }
+
+  async fn start_selected_session(
+    &self,
+    greeter: &mut Greeter,
+  ) -> Result<(), Box<dyn Error>> {
+    let Some(command) = greeter
+      .session_source
+      .command(greeter)
+      .filter(|command| !command.is_empty())
+    else {
+      Self::cancel(greeter).await?;
+      greeter.message = Some(fl!("command_missing"));
+      greeter.reset(false).await;
+      return Ok(());
+    };
+    let session = Session::get_selected(greeter);
+    let default = DefaultCommand(command, greeter.session_source.env());
+    let (command, env) = wrap_session_command(greeter, session, &default);
+    #[cfg(debug_assertions)]
+    let command: Cow<'_, str> = {
+      drop(command);
+      "true".into()
+    };
+    self
+      .start_session(greeter, vec![command.into_owned()], env)
+      .await;
+    Ok(())
+  }
+
+  async fn start_session(
+    &self,
+    greeter: &mut Greeter,
+    cmd: Vec<String>,
+    env: Vec<String>,
+  ) {
+    greeter.done = true;
+    greeter.working = true;
+    greeter.mode = Mode::Processing;
+    self.send(greeter, Request::StartSession { cmd, env }).await;
+  }
+
+  pub async fn cancel(greeter: &Greeter) -> Result<(), Box<dyn Error>> {
+    tracing::info!("cancelling session");
+    if let Some(stream) = &greeter.stream {
+      let response =
+        exchange(&mut *stream.write().await, &Request::CancelSession).await?;
+      // greetd removes the pending session before notifying its worker. The
+      // notification can fail if the worker already exited after AuthError.
+      if let Response::Error { error_type, .. } = response {
+        tracing::debug!("greetd reported a cancellation error: {error_type:?}");
+      }
+    }
+    Ok(())
+  }
+}
+
+fn same_connection(
+  left: Option<&Connection>,
+  right: Option<&Connection>,
+) -> bool {
+  match (left, right) {
+    (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+    (None, None) => true,
+    _ => false,
+  }
+}
+
+async fn exchange(
+  stream: &mut UnixStream,
+  request: &Request,
+) -> Result<Response, CodecError> {
+  request.write_to(stream).await?;
+  Response::read_from(stream).await
 }
 
 // Mocks regular greetd behaviour for UI tests
@@ -365,14 +479,208 @@ fn wrap_session_command<'a>(
 
 #[cfg(test)]
 mod test {
-  use std::path::PathBuf;
+  use std::{error::Error, io, path::PathBuf};
 
-  use super::wrap_session_command;
+  use greetd_ipc::{AuthMessageType, ErrorType, Request, Response};
+  use tuigreet_types::Mode;
+
+  use super::{
+    DefaultCommand,
+    Ipc,
+    desktop_names_to_xdg,
+    wrap_session_command,
+  };
   use crate::{
     Greeter,
-    ipc::{DefaultCommand, desktop_names_to_xdg},
-    ui::sessions::{Session, SessionType},
+    keyboard::handle_at,
+    session_options::SessionOptions,
+    ui::sessions::{Session, SessionSource, SessionType},
   };
+
+  #[tokio::test]
+  async fn reconnect_discards_requests_queued_for_the_old_connection()
+  -> Result<(), Box<dyn Error>> {
+    use std::{sync::Arc, time::Duration};
+
+    use tokio::{net::UnixStream, sync::RwLock, time::timeout};
+
+    let ipc = Ipc::new();
+    let (original_stream, _original_peer) = UnixStream::pair()?;
+    let (replacement_stream, replacement_peer) = UnixStream::pair()?;
+    let mut greeter = Greeter::default();
+    greeter.stream = Some(Arc::new(RwLock::new(original_stream)));
+    ipc
+      .send(&greeter, Request::PostAuthMessageResponse {
+        response: None,
+      })
+      .await;
+    greeter.stream = Some(Arc::new(RwLock::new(replacement_stream)));
+    greeter.working = true;
+    let greeter = Arc::new(RwLock::new(greeter));
+
+    timeout(Duration::from_secs(1), ipc.handle(Arc::clone(&greeter))).await??;
+    let mut probe_byte = [0_u8];
+    assert_eq!(
+      replacement_peer
+        .try_read(&mut probe_byte)
+        .err()
+        .map(|error| error.kind()),
+      Some(io::ErrorKind::WouldBlock)
+    );
+    assert!(greeter.read().await.working);
+    Ok(())
+  }
+
+  #[tokio::test]
+  async fn profile_launch_requires_fresh_confirmation_after_authentication()
+  -> Result<(), Box<dyn Error>> {
+    use std::{sync::Arc, time::Duration};
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use tokio::{sync::RwLock, time::Instant};
+
+    let ipc = Ipc::new();
+    let mut state = Greeter::default();
+    state.mock = true;
+    state.session_options = SessionOptions::parse(
+      Some("/usr/local/bin/session-launcher".to_string()),
+      vec!["Software rendering=software".to_string()],
+    )?;
+    state.session_wrapper = Some("not-for-profiles".to_string());
+    state.session_source = SessionSource::DefaultCommand(
+      "not-for-profiles".to_string(),
+      Some(vec!["NOT_FOR_PROFILES=1".to_string()]),
+    );
+    let request = Request::PostAuthMessageResponse {
+      response: Some("answer".to_string()),
+    };
+    ipc
+      .parse_response(&mut state, &request, Response::AuthMessage {
+        auth_message_type: AuthMessageType::Secret,
+        auth_message:      "Second factor:".to_string(),
+      })
+      .await?;
+    assert!(state.session_options.deadline().is_none());
+    ipc
+      .parse_response(&mut state, &Request::CancelSession, Response::Success)
+      .await?;
+    assert!(state.session_options.deadline().is_none());
+    ipc
+      .parse_response(&mut state, &request, Response::Success)
+      .await?;
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+
+    let state = Arc::new(RwLock::new(state));
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    handle_at(
+      Arc::clone(&state),
+      key(KeyCode::Enter),
+      ipc.clone(),
+      Instant::now(),
+    )
+    .await?;
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+    state.write().await.session_options.arm_rendered_selection();
+    let stale = Instant::now() - Duration::from_secs(1);
+    handle_at(Arc::clone(&state), key(KeyCode::Enter), ipc.clone(), stale)
+      .await?;
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+    handle_at(
+      Arc::clone(&state),
+      key(KeyCode::Down),
+      ipc.clone(),
+      Instant::now(),
+    )
+    .await?;
+    handle_at(
+      Arc::clone(&state),
+      key(KeyCode::Enter),
+      ipc.clone(),
+      Instant::now(),
+    )
+    .await?;
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+    state.write().await.session_options.arm_rendered_selection();
+    handle_at(
+      Arc::clone(&state),
+      key(KeyCode::Enter),
+      ipc.clone(),
+      Instant::now(),
+    )
+    .await?;
+    let launched = ipc.0.rx.lock().await.try_recv()?.request;
+    assert!(matches!(launched, Request::StartSession { cmd, env }
+      if cmd == ["/usr/local/bin/session-launcher", "software"] && env.is_empty()));
+    handle_at(state, key(KeyCode::Enter), ipc.clone(), Instant::now()).await?;
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+    Ok(())
+  }
+
+  #[tokio::test]
+  async fn auth_error_before_prompt_returns_to_username()
+  -> Result<(), Box<dyn Error>> {
+    let ipc = Ipc::new();
+    let mut greeter = Greeter::default();
+    greeter.mock = true;
+    greeter.username.value = "broken".to_string();
+
+    ipc
+      .parse_response(
+        &mut greeter,
+        &Request::CreateSession {
+          username: "broken".to_string(),
+        },
+        Response::Error {
+          error_type:  ErrorType::AuthError,
+          description: "Authentication failed".to_string(),
+        },
+      )
+      .await?;
+
+    assert_eq!(greeter.mode, Mode::Username);
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+
+    Ok(())
+  }
+
+  #[tokio::test]
+  async fn auth_error_after_automatic_message_returns_to_username()
+  -> Result<(), Box<dyn Error>> {
+    let ipc = Ipc::new();
+    let mut greeter = Greeter::default();
+    greeter.mock = true;
+    greeter.username.value = "broken".to_string();
+
+    ipc
+      .parse_response(
+        &mut greeter,
+        &Request::CreateSession {
+          username: "broken".to_string(),
+        },
+        Response::AuthMessage {
+          auth_message_type: AuthMessageType::Info,
+          auth_message:      "Checking account".to_string(),
+        },
+      )
+      .await?;
+
+    let request = ipc.0.rx.lock().await.try_recv()?.request;
+    assert!(matches!(&request, Request::PostAuthMessageResponse {
+      response: None,
+    }));
+
+    ipc
+      .parse_response(&mut greeter, &request, Response::Error {
+        error_type:  ErrorType::AuthError,
+        description: "Authentication failed".to_string(),
+      })
+      .await?;
+
+    assert_eq!(greeter.mode, Mode::Username);
+    assert!(ipc.0.rx.lock().await.try_recv().is_err());
+
+    Ok(())
+  }
 
   #[test]
   fn wayland_no_wrapper() {

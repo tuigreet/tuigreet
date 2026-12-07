@@ -47,6 +47,14 @@ pub struct Cli {
   #[pound(long = "mock")]
   pub mock_mode: bool,
 
+  /// absolute path to the administrator's session option launcher
+  #[pound(long)]
+  pub session_option_program: Option<String>,
+
+  /// approved launcher option as LABEL=VALUE; may be repeated
+  #[pound(long = "session-option")]
+  pub session_options: Vec<String>,
+
   #[pound(flatten)]
   overrides: Overrides,
 }

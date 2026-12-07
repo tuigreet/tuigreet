@@ -9,17 +9,18 @@ mod info;
 mod ipc;
 mod keyboard;
 mod power;
+mod session_options;
 mod ui;
 #[cfg(not(test))] mod watcher;
 
 #[cfg(test)] mod integration;
 
-#[cfg(not(test))] use std::mem;
 use std::{
   env,
   error::Error,
   fmt::Display,
   io::{self, Write},
+  mem,
   panic,
   process::ExitCode,
   sync::Arc,
@@ -33,7 +34,7 @@ use crossterm::terminal::{
   enable_raw_mode,
 };
 use crossterm::{
-  cursor::Hide,
+  cursor::{Hide, Show},
   execute,
   terminal::{LeaveAlternateScreen, disable_raw_mode},
 };
@@ -43,6 +44,7 @@ use power::PowerPostAction;
 use tokio::{
   sync::{RwLock, mpsc},
   task,
+  time::sleep_until,
 };
 #[cfg(not(test))]
 use tracing_appender::{non_blocking, non_blocking::WorkerGuard};
@@ -71,13 +73,22 @@ async fn run_main() -> ExitCode {
     };
     return ExitCode::SUCCESS;
   }
-  let cli = Cli::parse();
+  let mut cli = Cli::parse();
   let Some(immediate_action) = startup_value(run_immediate_action(&cli)) else {
     return ExitCode::FAILURE;
   };
   if immediate_action {
     return ExitCode::SUCCESS;
   }
+
+  let Some(session_options) =
+    startup_value(session_options::SessionOptions::parse(
+      cli.session_option_program.take(),
+      mem::take(&mut cli.session_options),
+    ))
+  else {
+    return ExitCode::FAILURE;
+  };
 
   let Some(loaded) = startup_value(load_config(&cli)) else {
     return ExitCode::FAILURE;
@@ -99,8 +110,9 @@ async fn run_main() -> ExitCode {
 
   let backend = CrosstermBackend::new(io::stdout());
   let events = Events::new();
-  let greeter =
+  let mut greeter =
     Greeter::new(events.sender(), loaded.config, cli.mock_mode).await;
+  greeter.session_options = session_options;
   for warning in loaded.warnings {
     tracing::warn!("Config warning: {warning}");
   }
@@ -173,10 +185,7 @@ fn print_version() -> io::Result<()> {
     stdout,
     "Maintained by NotAShelf <https://github.com/NotAShelf/tuigreet>."
   )?;
-  writeln!(
-    stdout,
-    "Licensed under GPLv3+ (GNU GPL version 3 or later)."
-  )?;
+  writeln!(stdout, "Licensed under GPLv3 (GNU GPL version 3 only).")?;
   writeln!(stdout)?;
   writeln!(
     stdout,
@@ -187,6 +196,29 @@ fn print_version() -> io::Result<()> {
     stdout,
     "There is NO WARRANTY, to the extent provided by law."
   )
+}
+
+#[cfg(not(test))]
+#[derive(Default)]
+struct TerminalCleanup {
+  hide_cursor: bool,
+}
+
+#[cfg(not(test))]
+impl Drop for TerminalCleanup {
+  fn drop(&mut self) {
+    restore_terminal(self.hide_cursor);
+  }
+}
+
+fn restore_terminal(hide_cursor: bool) {
+  let _ = execute!(io::stdout(), LeaveAlternateScreen);
+  if hide_cursor {
+    let _ = execute!(io::stdout(), Hide);
+  } else {
+    let _ = execute!(io::stdout(), Show);
+  }
+  let _ = disable_raw_mode();
 }
 
 async fn run<B>(
@@ -204,6 +236,9 @@ where
   if greeter.numlock {
     enable_numlock();
   }
+
+  #[cfg(not(test))]
+  let mut terminal_cleanup = TerminalCleanup::default();
 
   #[cfg(not(test))]
   {
@@ -232,7 +267,13 @@ where
     start_config_watcher(cli, Arc::clone(&greeter), events.sender());
 
   spawn_ipc_handler(Arc::clone(&greeter), ipc.clone(), events.sender());
-  run_event_loop(terminal, greeter, ipc, &mut events).await
+  let result = run_event_loop(terminal, greeter, ipc, &mut events).await;
+  #[cfg(not(test))]
+  {
+    terminal_cleanup.hide_cursor = result.is_ok()
+      || result.as_ref().is_err_and(|error| error.is::<AuthStatus>());
+  }
+  result
 }
 
 async fn start_initial_session(greeter: &mut Greeter, ipc: &Ipc) {
@@ -242,7 +283,7 @@ async fn start_initial_session(greeter: &mut Greeter, ipc: &Ipc) {
       "creating remembered session for user {}",
       greeter.username.value
     );
-    send_create_session(ipc, greeter.username.value.clone()).await;
+    send_create_session(ipc, greeter).await;
     return;
   }
 
@@ -254,12 +295,16 @@ async fn start_initial_session(greeter: &mut Greeter, ipc: &Ipc) {
     tracing::info!("auto-selecting sole eligible user: {}", user.username);
     greeter.username = MaskedString::from(user.username, user.name);
     greeter.working = true;
-    send_create_session(ipc, greeter.username.value.clone()).await;
+    send_create_session(ipc, greeter).await;
   }
 }
 
-async fn send_create_session(ipc: &Ipc, username: String) {
-  ipc.send(Request::CreateSession { username }).await;
+async fn send_create_session(ipc: &Ipc, greeter: &Greeter) {
+  ipc
+    .send(greeter, Request::CreateSession {
+      username: greeter.username.value.clone(),
+    })
+    .await;
 }
 
 #[cfg(not(test))]
@@ -320,9 +365,20 @@ where
       return Err(status.into());
     }
 
-    if handle_event(events.next().await, &greeter, &ipc, events, &mut terminal)
-      .await?
-    {
+    let deadline = greeter.read().await.session_options.deadline();
+    let event = if let Some(deadline) = deadline {
+      tokio::select! {
+        biased;
+        () = sleep_until(deadline) => {
+          Ipc::cancel_session_options(&mut *greeter.write().await).await?;
+          Some(Event::Render)
+        },
+        event = events.next() => event,
+      }
+    } else {
+      events.next().await
+    };
+    if handle_event(event, &greeter, &ipc, events, &mut terminal).await? {
       // Same rationale as the exit-status branch above.
       #[cfg(not(test))]
       mem::forget(terminal);
@@ -344,25 +400,36 @@ where
 {
   match event {
     Some(Event::Render) => {
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
-    Some(Event::Key(key)) => {
+    Some(Event::InputBoundary { frame, ready }) => {
+      let mut greeter = greeter.write().await;
+      if greeter.session_options.arm(frame, ready) && ready.is_none() {
+        Ipc::cancel_session_options(&mut greeter).await?;
+      }
+    },
+    Some(Event::Key(key, received)) => {
       if greeter.write().await.wake_from_idle() {
-        ui::draw(Arc::clone(greeter), terminal).await?;
+        draw(Arc::clone(greeter), terminal, events).await?;
       } else {
-        keyboard::handle(Arc::clone(greeter), key, ipc.clone()).await?;
+        keyboard::handle_at(Arc::clone(greeter), key, ipc.clone(), received)
+          .await?;
       }
     },
     Some(Event::Idle) => {
-      greeter.write().await.enter_idle();
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      {
+        let mut greeter = greeter.write().await;
+        Ipc::cancel_session_options(&mut greeter).await?;
+        greeter.enter_idle();
+      }
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
     Some(Event::Exit(status)) => {
       crate::exit(&mut *greeter.write().await, status).await;
     },
-    Some(Event::PowerCommand(command)) => {
+    Some(Event::PowerCommand(command, action)) => {
       if matches!(
-        power::run(greeter, command).await,
+        power::run(greeter, command, action).await,
         PowerPostAction::ClearScreen
       ) {
         execute!(io::stdout(), LeaveAlternateScreen)?;
@@ -376,12 +443,27 @@ where
     Some(Event::Refresh) => {
       let timeout = greeter.read().await.idle_timeout();
       events.set_idle_timeout(timeout);
-      ui::draw(Arc::clone(greeter), terminal).await?;
+      draw(Arc::clone(greeter), terminal, events).await?;
     },
     Some(Event::SetFrameRate(fps)) => events.set_frame_rate(fps),
     unexpected => return Err(event_stream_error(unexpected)),
   }
   Ok(false)
+}
+
+async fn draw<B>(
+  greeter: Arc<RwLock<Greeter>>,
+  terminal: &mut Terminal<B>,
+  events: &Events,
+) -> Result<(), Box<dyn Error>>
+where
+  B: Backend,
+  B::Error: 'static,
+{
+  if let Some(frame) = ui::draw(greeter, terminal).await? {
+    events.discard_input_before(frame);
+  }
+  Ok(())
 }
 
 fn event_stream_error(event: Option<Event>) -> Box<dyn Error> {
@@ -405,14 +487,15 @@ async fn exit(greeter: &mut Greeter, status: AuthStatus) {
 
   match status {
     AuthStatus::Success => {},
-    AuthStatus::Cancel | AuthStatus::Failure => Ipc::cancel(greeter).await,
+    AuthStatus::Cancel | AuthStatus::Failure => {
+      let _ = Ipc::cancel(greeter).await;
+    },
   }
 
   #[cfg(not(test))]
   clear_screen();
 
-  let _ = execute!(io::stdout(), LeaveAlternateScreen, Hide);
-  let _ = disable_raw_mode();
+  restore_terminal(true);
 
   greeter.exit = Some(status);
 }
@@ -445,8 +528,7 @@ fn register_panic_handler() {
     #[cfg(not(test))]
     clear_screen();
 
-    let _ = execute!(io::stdout(), LeaveAlternateScreen, Hide);
-    let _ = disable_raw_mode();
+    restore_terminal(true);
 
     hook(info);
   }));
