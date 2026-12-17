@@ -2,6 +2,9 @@ title_authenticate = Авторизация в {$hostname}
 title_power = Опции питания
 title_session = Изменить сеанс
 title_users = Выбрать пользователя
+title_session_options = Параметры сеанса (Enter — начать, Esc — отменить)
+session_options_default = Продолжить выбранный сеанс
+session_options_resize = Разверните терминал для подтверждения
 
 action_reset = Перезагрузка
 action_session = Выбрать сеанс

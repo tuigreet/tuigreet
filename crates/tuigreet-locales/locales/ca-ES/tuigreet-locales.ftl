@@ -1,6 +1,9 @@
 title_authenticate = Autenticació a {$hostname}
 title_power = Opcions d'engegada
 title_session = Canvi de sessió
+title_session_options = Opcions de sessió (Retorn per començar, Esc per cancel·lar)
+session_options_default = Continua amb la sessió seleccionada
+session_options_resize = Amplia el terminal per confirmar
 
 action_reset = Reinicialitza
 action_session = Tria una sessió

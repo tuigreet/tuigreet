@@ -1,6 +1,9 @@
 title_authenticate = Bei {$hostname} authentifizieren
 title_power = Energieeinstellungen
 title_session = Sitzung ändern
+title_session_options = Sitzungsoptionen (Enter zum Starten, Esc zum Abbrechen)
+session_options_default = Mit der ausgewählten Sitzung fortfahren
+session_options_resize = Terminal zum Bestätigen vergrößern
 
 action_reset = Zurücksetzen
 action_session = Sitzung auswählen
