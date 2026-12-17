@@ -165,6 +165,9 @@ pub struct Greeter {
   // Inactivity policy and current state.
   idle: IdleState,
 
+  // Clear stray terminal output before drawing the next frame.
+  pub needs_clear: bool,
+
   // Background animation, drawn before the login UI.
   pub animation:     Option<Box<dyn Animation>>,
   // Configured animation FPS, when an animation is active.
@@ -228,6 +231,7 @@ impl Default for Greeter {
       bindings:              bindings_from_config(&KeybindingsConfig::default()),
       status_bar:            StatusBarConfig::default(),
       idle:                  IdleState::default(),
+      needs_clear:           false,
       animation:             None,
       animation_fps:         None,
       mock:                  false,

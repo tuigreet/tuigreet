@@ -47,6 +47,10 @@ where
   B::Error: 'static,
 {
   let mut greeter = greeter.write().await;
+  if greeter.needs_clear {
+    terminal.clear()?;
+    greeter.needs_clear = false;
+  }
   let hide_cursor = should_hide_cursor(&greeter);
   let confirming = greeter.session_options.deadline().is_some();
   let mut rendered_options = None;
