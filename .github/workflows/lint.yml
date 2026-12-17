@@ -1,0 +1,26 @@
+name: Lint
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  actions:
+    uses: manic-systems/workflows/.github/workflows/actions-lint.yml@02fcd089a850e25bc6eff55f74db80c12b54391e # v2.3.4
+    with:
+      # The local `uses: ./` references are intentional: release validation
+      # must run the same checks on the tag being released.
+      zizmor-arguments: --min-severity medium
+
+  changelog:
+    uses: manic-systems/workflows/.github/workflows/changelog-check.yml@02fcd089a850e25bc6eff55f74db80c12b54391e # v2.3.4
