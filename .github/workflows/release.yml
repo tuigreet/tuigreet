@@ -1,7 +1,7 @@
 name: Release build
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -25,8 +25,9 @@ jobs:
       tag: ${{ steps.source.outputs.tag }}
       commit: ${{ steps.source.outputs.commit }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Resolve existing release tag
@@ -42,8 +43,9 @@ jobs:
           commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
           printf 'tag=%s\ncommit=%s\n' "$RELEASE_TAG" "$commit" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ steps.source.outputs.commit }}
 
       - name: Verify workspace version
@@ -83,18 +85,16 @@ jobs:
       ARCH: ${{ matrix.arch.name }}
     steps:
       - name: Checkout release source
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.commit }}
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.arch.target }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: cargo-cache-${{ matrix.arch.target }}
 
       - name: Install cross
         run: cargo install cross --version 0.2.5 --locked
@@ -112,7 +112,7 @@ jobs:
         run: mv "target/$TARGET/release/tuigreet" "target/$TARGET/release/tuigreet-$RELEASE_TAG-$ARCH"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tuigreet-${{ needs.resolve.outputs.tag }}-${{ matrix.arch.name }}
           path: target/${{ matrix.arch.target }}/release/tuigreet-${{ needs.resolve.outputs.tag }}-${{ matrix.arch.name }}
@@ -120,18 +120,21 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [resolve, validate, build-cross]
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       SOURCE_COMMIT: ${{ needs.resolve.outputs.commit }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.commit }}
 
       - name: Download artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: tuigreet-${{ needs.resolve.outputs.tag }}-*
           path: target/out
