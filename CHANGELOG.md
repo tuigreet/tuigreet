@@ -37,6 +37,10 @@
   entries and conflicting `remember.session` / `remember.user_session` settings.
 - The default user-menu UID range now follows `UID_MIN` and `UID_MAX` from
   `/etc/login.defs` unless overridden in configuration.
+- Text following an ANSI reset sequence in the greeting (such as `\x1b[0m` in
+  `/etc/issue`) now inherits the `greet` theme style instead of being reset to
+  the terminal's default colors. Themes that set a greeting color now apply to
+  that text.
 
 ### Fixed
 
