@@ -7,21 +7,20 @@ edition      = "2024"
 license      = "GPL-3.0-only"
 repository   = "https://github.com/tuigreet/tuigreet"
 rust-version = "1.95.0"
-version      = "0.12.0"
+version      = "0.12.0-rc1"
 
 [workspace.dependencies]
 # Workspace dependencies
-tuigreet-config  = { path = "crates/tuigreet-config", version = "0.12.0" }
-tuigreet-locales = { path = "crates/tuigreet-locales", version = "0.12.0" }
-tuigreet-system  = { path = "crates/tuigreet-system", version = "0.12.0" }
-tuigreet-theme   = { path = "crates/tuigreet-theme", version = "0.12.0" }
-tuigreet-types   = { path = "crates/tuigreet-types", version = "0.12.0" }
+tuigreet-config  = { path = "crates/tuigreet-config", version = "0.12.0-rc1" }
+tuigreet-locales = { path = "crates/tuigreet-locales", version = "0.12.0-rc1" }
+tuigreet-system  = { path = "crates/tuigreet-system", version = "0.12.0-rc1" }
+tuigreet-theme   = { path = "crates/tuigreet-theme", version = "0.12.0-rc1" }
+tuigreet-types   = { path = "crates/tuigreet-types", version = "0.12.0-rc1" }
 
 # External
 caress = "0.3.0"
 flub   = "0.1.0"
 pound  = "0.6.2"
-
 
 ansi-to-tui = "9.0.0"
 codespan-reporting = "0.13.1"
