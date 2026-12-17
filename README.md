@@ -1,22 +1,27 @@
 # tuigreet
 
 [greetd]: https://git.sr.ht/~kennylevinsen/greetd
-[tuigreet]: https://github.com/apognu/tuigreet
 
-Stylish, modern and extensible greeter for [greetd], built on top of the
-original [tuigreet] foundation with a focus on improved maintainability, a
-cleaner codebase, and a more polished user experience.
+A stylish, modern, and extensible terminal greeter for [greetd] with first-class
+configurability and a polished user experience.
 
 ## Features
 
-tuigreet provides a terminal-based authentication interface with session
-management, user selection, and power controls. The upstream project includes
-session launching from desktop files, username/session persistence, NSS-backed
-user menus, themeable UI components, and multi-language support.
+- Session launching from `.desktop` files in `xsessions/` and
+  `wayland-sessions/`
+- Username, session, and per-user session persistence across greeter runs
+- NSS-backed user selection menu with a configurable UID range
+- Power controls: shutdown, reboot, suspend, and hibernate
+- TOML configuration files, environment-variable overrides, and hot reload
+- Themeable UI components and configurable keybindings
+- Animated terminal backgrounds with on-the-fly switching
+- Multi-monitor TTY sizing through DRM connector detection
+- Visual mock-up mode for previewing the greeter without a running greetd
+- Multi-language support
 
 ## Usage
 
-![Screenshot of tuigreet authentication interface](https://github.com/notashelf/tuigreet/blob/master/contrib/assets/screenshot.png)
+![Screenshot of tuigreet authentication interface](https://github.com/tuigreet/tuigreet/blob/master/contrib/assets/screenshot.png)
 
 The default configuration of tuigreet is quite minimal, visually speaking. It
 only displays the authentication prompt and some minor information in the status
