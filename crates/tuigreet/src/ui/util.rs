@@ -451,7 +451,7 @@ mod test {
 
     let expected = Paragraph::new(Text::from(vec![Line::from(vec![
       Span::styled("Hello", Style::default().fg(Color::Red)),
-      Span::styled(" World", Style::reset()),
+      Span::raw(" World"),
     ])]))
     .wrap(Wrap { trim: false });
 
@@ -472,7 +472,7 @@ mod test {
 
     let expected = Paragraph::new(Text::from(vec![Line::from(vec![
       Span::styled("Hello", Style::default().fg(Color::Red)),
-      Span::styled(" World", Style::reset()),
+      Span::raw(" World"),
     ])]))
     .wrap(Wrap { trim: false });
 
