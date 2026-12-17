@@ -2,6 +2,9 @@ title_authenticate = {$hostname} üzerinde oturum aç
 title_power = Güç seçenekleri
 title_session = Oturumu değiştir
 title_users = Bir kullanıcı seçin
+title_session_options = Oturum seçenekleri (Enter: başlat, Esc: iptal et)
+session_options_default = Seçili oturumla devam et
+session_options_resize = Onaylamak için terminali büyütün
 
 action_reset = Sıfırla
 action_session = Oturum seç

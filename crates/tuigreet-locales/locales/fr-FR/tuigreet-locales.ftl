@@ -2,6 +2,9 @@ title_authenticate = Se connecter à {$hostname}
 title_power = Options d'alimentation
 title_session = Changer la session
 title_users = Choisissez un utilisateur
+title_session_options = Options de session (Entrée pour démarrer, Échap pour annuler)
+session_options_default = Continuer avec la session sélectionnée
+session_options_resize = Agrandir le terminal pour confirmer
 
 action_reset = Réinitialiser
 action_session = Choisir la session
