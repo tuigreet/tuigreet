@@ -141,7 +141,11 @@ in
           machine.screenshot("authenticated-sway-session")
 
       with subtest("remembered user can authenticate again"):
-          machine.succeed("su - alice -c 'SWAYSOCK=/tmp/tuigreet-sway.sock swaymsg exit'")
+          swaymsg = "su - alice -c 'SWAYSOCK=/tmp/tuigreet-sway.sock swaymsg"
+          machine.wait_until_succeeds(f"{swaymsg} -t get_version'")
+          # sway may terminate before it replies to `exit`
+          machine.execute(f"{swaymsg} exit'")
+          machine.wait_until_fails("pgrep -u alice -x sway")
           wait_for_prompt("Password:")
           machine.send_chars("test123\n")
           machine.wait_until_succeeds("pgrep -u alice -x sway")
