@@ -78,6 +78,8 @@
 - Available sessions are discovered from `$XDG_DATA_DIRS` again. The default
   configuration values for `sessions_dirs`/`xsessions_dirs` were causing the
   discovery to be silently skipped.
+- Pressing Esc now clears stray terminal output, such as boot logs, and redraws
+  the greeter.
 
 ## 0.11.1
 

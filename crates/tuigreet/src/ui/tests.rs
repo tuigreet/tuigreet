@@ -1,10 +1,10 @@
-use std::{error::Error, sync::Arc};
+use std::{error::Error, iter, sync::Arc};
 
 use tokio::sync::RwLock;
 use tui::{
   Terminal,
   backend::{Backend, TestBackend as BufferBackend},
-  buffer::Buffer,
+  buffer::{Buffer, Cell},
   layout::Rect,
   style::Color,
 };
@@ -49,6 +49,26 @@ fn has_border(buffer: &Buffer, color: Option<Color>) -> bool {
     matches!(cell.symbol(), "─" | "│" | "┌" | "┐" | "└" | "┘")
       && color.is_none_or(|expected| cell.fg == expected)
   })
+}
+
+#[tokio::test]
+async fn escape_redraw_clears_stray_output() -> Result<(), Box<dyn Error>> {
+  let greeter = Arc::new(RwLock::new(Greeter::default()));
+  let mut terminal = Terminal::new(BufferBackend::new(80, 24))?;
+  ui::draw(Arc::clone(&greeter), &mut terminal).await?;
+  let expected = terminal.backend().buffer().clone();
+
+  // Simulate external output that Ratatui's previous frame doesn't know about.
+  let stray = Cell::new("!");
+  terminal.backend_mut().draw(iter::once((0, 0, &stray)))?;
+  ui::draw(Arc::clone(&greeter), &mut terminal).await?;
+  assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "!");
+
+  greeter.write().await.needs_clear = true;
+  ui::draw(Arc::clone(&greeter), &mut terminal).await?;
+  assert_eq!(terminal.backend().buffer(), &expected);
+  assert!(!greeter.read().await.needs_clear);
+  Ok(())
 }
 
 #[tokio::test]

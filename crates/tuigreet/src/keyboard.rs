@@ -64,7 +64,10 @@ pub async fn handle_at(
         KeyCode::Enter if greeter.session_options.can_confirm() => {
           ipc.confirm_session_options(&mut greeter).await?;
         },
-        KeyCode::Esc => Ipc::cancel_session_options(&mut greeter).await?,
+        KeyCode::Esc => {
+          Ipc::cancel_session_options(&mut greeter).await?;
+          greeter.needs_clear = true;
+        },
         _ => {},
       }
     }
@@ -120,6 +123,10 @@ pub async fn handle_at(
           greeter.reset(false).await;
         },
       }
+
+      // Input already queues a render. Waiting to send another event here
+      // could block the event loop that drains the queue.
+      greeter.needs_clear = true;
     },
 
     // Simple cursor directions in text fields.
@@ -462,15 +469,19 @@ async fn validate_username(greeter: &mut Greeter, ipc: &Ipc) {
 
 #[cfg(test)]
 mod test {
-  use std::{error::Error, sync::Arc};
+  use std::{error::Error, sync::Arc, time::Duration};
 
   use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-  use tokio::sync::RwLock;
+  use tokio::{
+    sync::{RwLock, mpsc},
+    time::timeout,
+  };
   use tuigreet_config::Config;
   use tuigreet_types::Mode;
 
   use super::{delete_key, handle, insert_key};
   use crate::{
+    Event,
     Greeter,
     ipc::Ipc,
     power::PowerOption,
@@ -524,27 +535,35 @@ mod test {
   }
 
   #[tokio::test]
-  async fn escape() -> Result<(), Box<dyn Error>> {
+  async fn escape_with_full_event_queue() -> Result<(), Box<dyn Error>> {
     let greeter = Arc::new(RwLock::new(Greeter::default()));
+    let (sender, _receiver) = mpsc::channel(1);
+    sender.try_send(Event::Render)?;
 
-    for mode in [Mode::Users, Mode::Sessions, Mode::Power] {
+    for mode in [Mode::Users, Mode::Sessions, Mode::Power, Mode::Background] {
       {
         let mut greeter = greeter.write().await;
+        greeter.events = Some(sender.clone());
         greeter.previous_mode = Mode::Username;
         greeter.mode = mode;
+        greeter.needs_clear = false;
       }
 
-      handle(
-        Arc::clone(&greeter),
-        KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
-        Ipc::new(),
+      timeout(
+        Duration::from_secs(1),
+        handle(
+          Arc::clone(&greeter),
+          KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
+          Ipc::new(),
+        ),
       )
-      .await?;
+      .await??;
 
       {
         let status = greeter.read().await;
 
         assert_eq!(status.mode, Mode::Username);
+        assert!(status.needs_clear);
         drop(status);
       }
     }
