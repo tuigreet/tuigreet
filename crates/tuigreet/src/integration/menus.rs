@@ -13,9 +13,10 @@ use crate::{
 #[tokio::test]
 async fn menus_labels_default() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
@@ -38,9 +39,10 @@ async fn menus_labels_default() -> io::Result<()> {
 #[tokio::test]
 async fn menus_labels_with_custom_bindings() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -72,9 +74,10 @@ async fn menus_labels_with_custom_bindings() -> io::Result<()> {
 #[tokio::test]
 async fn session_menu() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -134,9 +137,10 @@ async fn session_menu() -> io::Result<()> {
 #[tokio::test]
 async fn power_menu() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -182,9 +186,10 @@ async fn power_menu() -> io::Result<()> {
 #[tokio::test]
 async fn sleep_actions_resume_authentication() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -244,9 +249,10 @@ async fn sleep_actions_resume_authentication() -> io::Result<()> {
 #[tokio::test]
 async fn users_menu() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(

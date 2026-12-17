@@ -8,9 +8,10 @@ use super::common::{IntegrationRunner, SessionOptions};
 #[tokio::test]
 async fn show_greet() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -42,9 +43,10 @@ async fn show_greet() -> io::Result<()> {
 #[tokio::test]
 async fn show_wrapped_greet() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new_with_size(
@@ -79,9 +81,10 @@ const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 #[tokio::test]
 async fn show_time() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -128,9 +131,10 @@ async fn show_time() -> io::Result<()> {
 #[tokio::test]
 async fn show_custom_title_overrides_localization() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new_with_size(

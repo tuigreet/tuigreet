@@ -10,9 +10,10 @@ use crate::ui::sessions::SessionSource;
 #[tokio::test]
 async fn authentication_ok() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
@@ -35,9 +36,10 @@ async fn authentication_ok() -> io::Result<()> {
 #[tokio::test]
 async fn authentication_bad_password() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
@@ -62,11 +64,48 @@ async fn authentication_bad_password() -> io::Result<()> {
 }
 
 #[tokio::test]
+async fn authentication_unknown_user() -> io::Result<()> {
+  let opts = SessionOptions {
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: true,
+  };
+
+  let runner = IntegrationRunner::new(opts, None)?;
+
+  let events = spawn({
+    let runner = runner.clone();
+
+    async move {
+      runner.wait_until_buffer_contains("Username:").await?;
+      runner.send_text("nobody").await?;
+      runner
+        .wait_until_buffer_contains("Authentication failed")
+        .await?;
+
+      // The greeter must stay on the username prompt and accept input instead
+      // of resubmitting the rejected username.
+      runner.wait_for_render().await?;
+      assert!(runner.output().await?.contains("Username:"));
+      assert!(!runner.output().await?.contains("Password:"));
+
+      runner.send_text("apognu").await?;
+      runner.wait_until_buffer_contains("Password:").await?;
+      runner.send_text("password").await
+    }
+  });
+
+  runner.join_until_client_exit(events).await
+}
+
+#[tokio::test]
 async fn authentication_ok_mfa() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      true,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  true,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
@@ -91,9 +130,10 @@ async fn authentication_ok_mfa() -> io::Result<()> {
 #[tokio::test]
 async fn authentication_bad_mfa() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      true,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  true,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
@@ -127,9 +167,10 @@ async fn authentication_bad_mfa() -> io::Result<()> {
 )]
 async fn authentication_after_session_config_reload() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
   let runner = IntegrationRunner::new(
     opts,

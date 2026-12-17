@@ -14,9 +14,12 @@ use tokio::{
 };
 
 pub struct SessionOptions {
-  pub username: String,
-  pub password: String,
-  pub mfa:      bool,
+  pub username:             String,
+  pub password:             String,
+  pub mfa:                  bool,
+  /// Fail `CreateSession` for unknown users without prompting, like PAM
+  /// stacks that reject the account before asking for a password.
+  pub reject_unknown_users: bool,
 }
 
 enum State {
@@ -69,6 +72,17 @@ fn respond(
   options: &SessionOptions,
 ) -> Response {
   match request {
+    Request::CreateSession { username }
+      if matches!(state, State::Idle)
+        && options.reject_unknown_users
+        && username != options.username =>
+    {
+      *state = State::Rejected;
+      Response::Error {
+        error_type:  ErrorType::AuthError,
+        description: "Authentication rejected".to_string(),
+      }
+    },
     Request::CreateSession { username } if matches!(state, State::Idle) => {
       *state = State::Password {
         known_user: username == options.username,

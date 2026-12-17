@@ -12,9 +12,10 @@ use crate::ui::{
 #[tokio::test]
 async fn remember_username() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(
@@ -49,9 +50,10 @@ async fn remember_username() -> io::Result<()> {
 #[tokio::test]
 async fn remember_username_with_sole_user_in_menu() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(

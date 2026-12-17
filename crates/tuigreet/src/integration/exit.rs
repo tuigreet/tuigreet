@@ -8,9 +8,10 @@ use super::common::{IntegrationRunner, SessionOptions};
 #[tokio::test]
 async fn exit() -> io::Result<()> {
   let opts = SessionOptions {
-    username: "apognu".to_string(),
-    password: "password".to_string(),
-    mfa:      false,
+    username:             "apognu".to_string(),
+    password:             "password".to_string(),
+    mfa:                  false,
+    reject_unknown_users: false,
   };
 
   let runner = IntegrationRunner::new(opts, None)?;
