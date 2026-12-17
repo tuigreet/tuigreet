@@ -1,6 +1,6 @@
 use std::iter::repeat_n;
 
-use jiff::{Zoned, fmt::strtime::BrokenDownTime};
+use jiff::{ZonedDateTime, fmt::strtime::BrokenDownTime};
 use pure_rust_locales::{Locale, locale_match};
 
 #[derive(Clone, Copy)]
@@ -19,7 +19,7 @@ enum LetterCase {
 /// unlocalized.
 pub fn format_localized(
   format: &str,
-  datetime: &Zoned,
+  datetime: &ZonedDateTime,
   locale: Locale,
 ) -> Result<String, jiff::Error> {
   let tm = BrokenDownTime::from(datetime);
@@ -84,7 +84,7 @@ pub fn format_localized(
 
 fn localized_value(
   specifier: u8,
-  datetime: &Zoned,
+  datetime: &ZonedDateTime,
   locale: Locale,
 ) -> Option<&'static str> {
   let weekday = usize::try_from(datetime.weekday().to_sunday_zero_offset())
@@ -183,8 +183,9 @@ mod tests {
 
   #[test]
   fn localizes_german_weekday_and_month() -> Result<(), Box<dyn Error>> {
-    let datetime =
-      date(2026, 10, 19).at(14, 5, 0, 0).to_zoned(TimeZone::UTC)?;
+    let datetime = date(2026, 10, 19)
+      .at(14, 5, 0, 0)
+      .to_zoned_datetime(TimeZone::UTC)?;
 
     assert_eq!(
       format_localized(FORMAT, &datetime, Locale::de_DE)?,
@@ -195,8 +196,9 @@ mod tests {
 
   #[test]
   fn localizes_french_weekday_and_month() -> Result<(), Box<dyn Error>> {
-    let datetime =
-      date(2026, 10, 19).at(14, 5, 0, 0).to_zoned(TimeZone::UTC)?;
+    let datetime = date(2026, 10, 19)
+      .at(14, 5, 0, 0)
+      .to_zoned_datetime(TimeZone::UTC)?;
 
     assert_eq!(
       format_localized(FORMAT, &datetime, Locale::fr_FR)?,
@@ -207,8 +209,9 @@ mod tests {
   #[test]
   fn preserves_english_names_and_numeric_fields() -> Result<(), Box<dyn Error>>
   {
-    let datetime =
-      date(2026, 10, 19).at(14, 5, 6, 0).to_zoned(TimeZone::UTC)?;
+    let datetime = date(2026, 10, 19)
+      .at(14, 5, 6, 0)
+      .to_zoned_datetime(TimeZone::UTC)?;
 
     assert_eq!(
       format_localized(
@@ -227,8 +230,9 @@ mod tests {
 
   #[test]
   fn preserves_escapes_and_case_flags() -> Result<(), Box<dyn Error>> {
-    let datetime =
-      date(2026, 10, 19).at(14, 5, 0, 0).to_zoned(TimeZone::UTC)?;
+    let datetime = date(2026, 10, 19)
+      .at(14, 5, 0, 0)
+      .to_zoned_datetime(TimeZone::UTC)?;
 
     assert_eq!(
       format_localized("%%a %^a %#b %P", &datetime, Locale::de_DE)?,

@@ -13,7 +13,7 @@ use codespan_reporting::{
   term,
 };
 use dirs::config_dir;
-use jiff::{Zoned, fmt::strtime};
+use jiff::{ZonedDateTime, fmt::strtime};
 use toml::de::Error as TomlError;
 
 use crate::{Config, ConfigError, SecretMode, cli::Cli};
@@ -436,7 +436,7 @@ impl Config {
 
   fn validate_time_format(&self) -> Result<(), ConfigError> {
     if let Some(format) = &self.display.time_format
-      && strtime::format(format, &Zoned::now()).is_err()
+      && strtime::format(format, &ZonedDateTime::now()).is_err()
     {
       return Err(ConfigError::InvalidTimeFormat);
     }

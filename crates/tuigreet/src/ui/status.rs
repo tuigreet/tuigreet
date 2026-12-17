@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use tui::{
   layout::{Alignment, Constraint, Direction, Layout, Rect},
   style::Modifier,
@@ -499,7 +499,7 @@ fn get_time(greeter: &Greeter) -> String {
     .time_format
     .as_ref()
     .map_or_else(|| Cow::Owned(fl!("date")), Cow::Borrowed);
-  format_localized(format.as_ref(), &Zoned::now(), greeter.locale)
+  format_localized(format.as_ref(), &ZonedDateTime::now(), greeter.locale)
     .unwrap_or_default()
 }
 

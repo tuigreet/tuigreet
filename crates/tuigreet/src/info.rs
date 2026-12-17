@@ -9,7 +9,7 @@ use std::{
 };
 
 use ini::Ini;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use nix::sys::utsname::uname;
 use utmpx::sys::UtType;
 use uzers::os::unix::UserExt;
@@ -66,7 +66,7 @@ pub fn get_hostname() -> String {
 
 pub fn get_issue() -> Option<String> {
   let (date, time) = {
-    let now = Zoned::now();
+    let now = ZonedDateTime::now();
 
     (
       now.strftime("%a %b %_d %Y").to_string(),
